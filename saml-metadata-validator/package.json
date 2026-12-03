@@ -16,6 +16,9 @@
     "author": "",
     "license": "ISC",
     "type": "module",
+    "engines": {
+        "node": ">=22"
+    },
     "dependencies": {
         "@codemirror/commands": "^6.11.1",
         "@codemirror/lang-xml": "^6.1.0",
