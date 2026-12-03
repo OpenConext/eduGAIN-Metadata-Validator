@@ -139,6 +139,17 @@ Custom validation checks are defined in `saml-metadata-validator/public/config/c
 
 ---
 
+## Continuous Deployment (GitHub Pages)
+
+The repository includes a GitHub Actions workflow (`.github/workflows/deploy.yml`) that automatically tests, builds, and publishes the validator web application to GitHub Pages upon every push to the `main` branch (or via manual workflow dispatch).
+
+To configure GitHub Pages for the repository:
+1. Go to **Settings** > **Pages** in the repository.
+2. Under **Build and deployment** > **Source**, choose **GitHub Actions**.
+3. Pushes to `main` will automatically build and publish the validator.
+
+---
+
 ## License
 
 This project is licensed under the [Apache License 2.0](LICENSE).
