@@ -10,6 +10,7 @@ vi.mock('xmllint-wasm', () => ({
 
 let mockMissingSignedXml = false;
 let mockLowercaseVerify = false;
+let mockModuleThrow = false;
 
 class MockSignedXml {
 	constructor(xmlDoc) {
@@ -24,6 +25,11 @@ class MockSignedXml {
 			}
 			if (sigEl.getAttribute('circular-err') === 'true') {
 				this._circularErr = true;
+			}
+			if (sigEl.getAttribute('circular-val-result') === 'true') {
+				const circ = {};
+				circ.self = circ;
+				this.validationResult = circ;
 			}
 			if (sigEl.getAttribute('verify-true') === 'true') {
 				this._verifyTrue = true;
@@ -60,7 +66,7 @@ class MockSignedXmlLowercase {
 }
 
 vi.mock('xmldsigjs', () => {
-	return {
+	const mod = {
 		Application: {
 			setEngine: vi.fn(() => {
 				throw new Error('Engine set error');
@@ -86,6 +92,14 @@ vi.mock('xmldsigjs', () => {
 			},
 		},
 	};
+	return new Proxy(mod, {
+		get(target, prop, receiver) {
+			if (mockModuleThrow) {
+				throw new Error('Module import failed');
+			}
+			return Reflect.get(target, prop, receiver);
+		}
+	});
 });
 
 describe('SamlValidator', () => {
@@ -93,6 +107,7 @@ describe('SamlValidator', () => {
 		vi.clearAllMocks();
 		mockMissingSignedXml = false;
 		mockLowercaseVerify = false;
+		mockModuleThrow = false;
 		window.URL.createObjectURL = vi.fn().mockReturnValue('blob:mock');
 		window.URL.revokeObjectURL = vi.fn();
 		window.Worker = class {
@@ -145,15 +160,23 @@ describe('SamlValidator', () => {
 		it('should validate required namespaces correctly and report incorrect/missing URIs', () => {
 			const validator = new SamlValidator();
 			const parser = new window.DOMParser();
-			// missing mdui and incorrect ds URI
+			// missing mdui and incorrect md URI
 			const xmlDoc = parser.parseFromString(
-				'<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:ds="http://wrong"></md:EntityDescriptor>',
+				'<md:EntityDescriptor xmlns:md="http://wrong"></md:EntityDescriptor>',
 				'text/xml'
 			);
 			const results = validator.validateNamespaces(xmlDoc);
 			expect(results.some(r => r.message.includes('Missing required namespace: xmlns:mdui'))).toBe(true);
-			expect(results.some(r => r.message.includes('Incorrect namespace URI for xmlns:ds'))).toBe(true);
-			expect(results.some(r => r.message.includes('Namespace defined: xmlns:md'))).toBe(true);
+			expect(results.some(r => r.message.includes('Incorrect namespace URI for xmlns:md'))).toBe(true);
+
+			// correct md URI and defined mdui
+			const validXmlDoc = parser.parseFromString(
+				'<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:mdui="urn:oasis:names:tc:SAML:metadata:ui"></md:EntityDescriptor>',
+				'text/xml'
+			);
+			const validResults = validator.validateNamespaces(validXmlDoc);
+			expect(validResults.some(r => r.message.includes('Namespace defined: xmlns:md'))).toBe(true);
+			expect(validResults.some(r => r.message.includes('Namespace defined: xmlns:mdui'))).toBe(true);
 		});
 
 		it('should handle document root element missing in validateNamespaces', () => {
@@ -263,16 +286,26 @@ describe('SamlValidator', () => {
 			globalThis.fetch = vi.fn().mockRejectedValueOnce(errWithStack);
 			results = await validator.validateAgainstXsd('<md:EntityDescriptor/>');
 			expect(results.some(r => r.message.includes('Error stack trace'))).toBe(true);
+
+			const circularErr = {};
+			circularErr.self = circularErr;
+			globalThis.fetch = vi.fn().mockRejectedValueOnce(circularErr);
+			results = await validator.validateAgainstXsd('<md:EntityDescriptor/>');
+			expect(results.some(r => r.message.includes('XSD Validation initialization failed'))).toBe(true);
 		});
 	});
 
 	describe('verifyXmlSignature', () => {
-		it('should return info when no Signature element is found', async () => {
+		it('should return warning when no Signature element is found', async () => {
 			const validator = new SamlValidator();
 			const parser = new window.DOMParser();
 			const xmlDoc = parser.parseFromString('<md:EntityDescriptor/>', 'text/xml');
 			const results = await validator.verifyXmlSignature(xmlDoc);
-			expect(results).toEqual([{type: 'info', message: 'XML Signature: No ds:Signature element found.'}]);
+			expect(results).toEqual([{
+				type: 'warning',
+				message: 'XML Signature: No ds:Signature element found.',
+				help: 'For general eduGAIN-compatiblilty, supporting encryption of assertions is advised'
+			}]);
 		});
 
 		it('should verify XML signature successfully when verified is true with SignatureMethod', async () => {
@@ -320,6 +353,17 @@ describe('SamlValidator', () => {
 			expect(results.some(r => r.message.includes('XML Signature verification error'))).toBe(true);
 		});
 
+		it('should handle validationResult JSON.stringify error gracefully', async () => {
+			const validator = new SamlValidator();
+			const parser = new window.DOMParser();
+			const xmlDoc = parser.parseFromString(
+				'<root><ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#" circular-val-result="true"/></root>',
+				'text/xml'
+			);
+			const results = await validator.verifyXmlSignature(xmlDoc);
+			expect(results.some(r => r.message.includes('XML Signature verification failed'))).toBe(true);
+		});
+
 		it('should handle outer catch in verifyXmlSignature when xmlDoc operations throw', async () => {
 			const validator = new SamlValidator();
 			const badXmlDoc = {
@@ -341,6 +385,18 @@ describe('SamlValidator', () => {
 			);
 			const results = await validator.verifyXmlSignature(xmlDoc);
 			expect(results.some(r => r.message.includes('xmldsigjs SignedXml class not found'))).toBe(true);
+		});
+
+		it('should handle dynamic import failure for xmldsigjs', async () => {
+			mockModuleThrow = true;
+			const validator = new SamlValidator();
+			const parser = new window.DOMParser();
+			const xmlDoc = parser.parseFromString(
+				'<root><ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"/></root>',
+				'text/xml'
+			);
+			const results = await validator.verifyXmlSignature(xmlDoc);
+			expect(results.some(r => r.message.includes('XML Signature verification library not available'))).toBe(true);
 		});
 	});
 
@@ -448,17 +504,23 @@ describe('SamlValidator', () => {
 					xpath: '//nonmatch',
 					'regexp-match': '^[0-9]+$',
 				},
+				{
+					label: 'Regexp empty node',
+					xpath: '//empty',
+					'regexp-match': '^.+$',
+				},
 			];
 			const validator = new SamlValidator(config);
 			const parser = new window.DOMParser();
 			const xmlDoc = parser.parseFromString(
-				'<root><match>12345</match><nonmatch>abc</nonmatch></root>',
+				'<root><match>12345</match><nonmatch>abc</nonmatch><empty></empty></root>',
 				'text/xml'
 			);
 			const results = validator.runCustomChecks(xmlDoc);
 			expect(results.some(r => r.message.includes('Missing: Regexp missing node'))).toBe(true);
 			expect(results.some(r => r.message.includes('Present: Regexp match'))).toBe(true);
 			expect(results.some(r => r.message.includes('Invalid format: Regexp non-match'))).toBe(true);
+			expect(results.some(r => r.message.includes('Invalid format: Regexp empty node'))).toBe(true);
 		});
 
 		it('should evaluate max-occurrences / occurrence-max checks: missing node, valid count, too many occurrences', () => {
@@ -503,7 +565,7 @@ describe('SamlValidator', () => {
 			expect(results[4].message).toContain('Too many: Occur none false (found 2, maximum allowed 0)');
 		});
 
-		it('should evaluate boolean expression checks: true and false results', () => {
+		it('should evaluate boolean and node xpath expression checks: true and false results', () => {
 			const config = [
 				{
 					label: 'Bool true',
@@ -513,13 +575,18 @@ describe('SamlValidator', () => {
 					label: 'Bool false',
 					xpath: 'boolean(//nonexistent)',
 				},
+				{
+					label: 'Node xpath true',
+					xpath: '//root',
+				},
 			];
 			const validator = new SamlValidator(config);
 			const parser = new window.DOMParser();
 			const xmlDoc = parser.parseFromString('<root/>', 'text/xml');
-			const results = validator.runCustomChecks(xmlDoc);
+			const results = validator.runCustomChecks(xmlDoc, '<root/>');
 			expect(results.some(r => r.message.includes('Present: Bool true'))).toBe(true);
 			expect(results.some(r => r.message.includes('Missing: Bool false'))).toBe(true);
+			expect(results.some(r => r.message.includes('Present: Node xpath true') && r.line === 1)).toBe(true);
 		});
 
 		it('should include correct line numbers in custom check results with multi-line xmlInput', () => {
@@ -569,9 +636,19 @@ describe('SamlValidator', () => {
 			const validator = new SamlValidator();
 			expect(validator.findLineNumber('', null)).toBe(1);
 			expect(validator.findLineNumber('<root/>', null)).toBe(1);
+			expect(validator.findLineNumber('<root/>', {nodeName: '#text'})).toBe(1);
+			expect(validator.findLineNumber('<root/>', {nodeName: ''})).toBe(1);
 			const parser = new window.DOMParser();
-			const xmlDoc = parser.parseFromString('<root><elem/></root>', 'text/xml');
+			const xmlDoc = parser.parseFromString('<root><elem id="123" test=\'abc\'/><elem id="456"/></root>', 'text/xml');
 			expect(validator.findLineNumber('<root/>', xmlDoc.documentElement)).toBe(1);
+			const elem1 = xmlDoc.getElementsByTagName('elem')[0];
+			const elem2 = xmlDoc.getElementsByTagName('elem')[1];
+			const longPad = ' '.repeat(250);
+			const xmlWithPad = `<root>\n<elem id="123" test='abc'/>${longPad}\n<elem id="456"/>\n</root>`;
+			expect(validator.findLineNumber(xmlWithPad, elem1)).toBe(2);
+			expect(validator.findLineNumber(xmlWithPad, elem2)).toBe(3);
+			// Test fallback when attributes not in slice
+			expect(validator.findLineNumber('<root>\n<elem></elem>\n<elem></elem>\n</root>', elem1, 1)).toBe(3);
 		});
 	});
 
