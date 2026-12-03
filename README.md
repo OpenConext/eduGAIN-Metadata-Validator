@@ -18,14 +18,17 @@ The validator runs entirely in the browser using WebAssembly and client-side Jav
 
 ## Prerequisites
 
-- **Node.js**: Node.js 18.x or higher (Node 20+ recommended)
+- **Node.js**: Node.js 22.x or higher
 - **Package Manager**: [Yarn](https://yarnpkg.com/) (v1.22+) or [npm](https://www.npmjs.com/)
 
 ---
 
-## Getting Started & Building
+## Getting Started & Running Locally
 
 The application source code is located in the `saml-metadata-validator/` directory.
+
+> **Important Note on `file:///` URLs**:
+> Modern web browsers enforce the **Same-Origin Policy**, which blocks ES module imports (`<script type="module">`), WebAssembly workers (`xmllint-wasm`), and dynamic asset fetching (`/schemas/*.xsd`, `/config/checks.json`) when opened directly from the filesystem (e.g. `file:///.../index.html`), resulting in `CORS request not http` errors. **Always serve the application through a local HTTP server** using one of the methods described below.
 
 ### 1. Navigate to the project directory
 
@@ -45,7 +48,7 @@ Or using npm:
 npm install
 ```
 
-### 3. Run the development server
+### 3. Run the development server (Recommended for development)
 
 To start the Vite development server with hot-module replacement (HMR):
 
@@ -75,11 +78,11 @@ Or using npm:
 npm run build
 ```
 
-The compiled output will be generated in `saml-metadata-validator/dist/`. The output consists of static HTML, CSS, JavaScript, WebAssembly, and schema files that can be hosted on any static web server or CDN.
+The compiled output will be generated in `saml-metadata-validator/dist/`. The output consists of static HTML, CSS, JavaScript, WebAssembly, and schema files.
 
-### 5. Preview the production build
+### 5. Preview the production build locally
 
-To locally test the generated production build:
+To test the generated production build locally:
 
 Using Yarn:
 ```bash
@@ -91,7 +94,25 @@ Or using npm:
 npm run preview
 ```
 
-### 6. Run automated tests & coverage
+The application will be served at `http://localhost:4173/`.
+
+### 6. Alternative: Run with a standalone HTTP server
+
+If you have built the application (`yarn build`) and wish to serve the static `dist/` directory without running Vite:
+
+Using Python 3:
+```bash
+cd dist
+python3 -m http.server 8000
+# Open http://localhost:8000 in your browser
+```
+
+Using Node.js (`npx serve`):
+```bash
+npx serve dist
+```
+
+### 7. Run automated tests & coverage
 
 Run unit tests with Vitest:
 
@@ -105,7 +126,7 @@ yarn coverage
 # or: npm run coverage
 ```
 
-### 7. Run code linters
+### 8. Run code linters
 
 ```bash
 yarn lint
