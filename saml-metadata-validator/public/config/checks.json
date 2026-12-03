@@ -61,7 +61,7 @@
     {
         "xpath": "/*/md:ContactPerson",
         "label": "ContactPerson surname and email address",
-        "help": "<md:SurName> and an <md:EMailAddress> elements are required for each ContactPerson",
+        "help": "<md:SurName> and an <md:EmailAddress> elements are required for each ContactPerson",
         "children-required": [
             "<md:SurName>",
             "<md:EmailAddress>"
